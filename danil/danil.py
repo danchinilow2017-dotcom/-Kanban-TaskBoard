@@ -311,3 +311,191 @@ class TaskBoardApp(tk.Tk):
             command=self._on_delete_clicked,
         )
         btn_delete.pack(side=tk.LEFT, padx=5)
+
+    # --------------------- Загрузка/обновление колонок -------------------- #
+
+    def _load_all_columns(self):
+        for status in STATUSES:
+            self._load_column(status)
+
+    def _load_column(self, status):
+        listbox = self.column_listboxes[status]
+        listbox.delete(0, tk.END)
+        self.listbox_task_ids[listbox].clear()
+
+        tasks = self.db.get_tasks_by_status(status)
+        for index, row in enumerate(tasks):
+            title = row["title"]
+            priority = row["priority"]
+            due = row["due_date"] or ""
+            text = f"{title} ({priority})"
+            if due:
+                text += f" | до {due}"
+
+            listbox.insert(tk.END, text)
+            self.listbox_task_ids[listbox][index] = row["id"]
+
+        self.column_counters[status].configure(text=str(len(tasks)))
+
+    # -------------------------- Обработчики событий ------------------------ #
+
+    def _on_task_selected(self, event):
+        listbox = event.widget
+
+        if not listbox.curselection():
+            return
+
+        index = listbox.curselection()[0]
+        task_id = self.listbox_task_ids.get(listbox, {}).get(index)
+        if not task_id:
+            return
+
+        task = self.db.get_task(task_id)
+        if task is None:
+            return
+
+        self._fill_form_with_task(task)
+
+    def _on_new_task_clicked(self):
+        self._clear_form()
+        self.combo_status.set(STATUSES[0])
+        self.combo_priority.set("Средний")
+
+    def _on_create_clicked(self):
+        title, description, status, priority, due_date, assignee = self._read_form()
+
+        if not title.strip():
+            messagebox.showerror("Ошибка", "Введите название задачи.")
+            return
+        if not status:
+            messagebox.showerror("Ошибка", "Выберите статус задачи.")
+            return
+        if not priority:
+            priority = "Средний"
+
+        self.db.create_task(
+            title.strip(),
+            description.strip(),
+            status,
+            priority,
+            due_date.strip(),
+            assignee.strip(),
+        )
+        messagebox.showinfo("Успех", "Задача создана.")
+        self._clear_form()
+        self._load_all_columns()
+
+    def _on_save_clicked(self):
+        task_id_str = self.entry_id.get().strip()
+        if not task_id_str:
+            messagebox.showerror(
+                "Ошибка",
+                "Сначала выберите задачу в списке или создайте новую.",
+            )
+            return
+
+        task_id = int(task_id_str)
+        title, description, status, priority, due_date, assignee = self._read_form()
+
+        if not title.strip():
+            messagebox.showerror("Ошибка", "Введите название задачи.")
+            return
+        if not status:
+            messagebox.showerror("Ошибка", "Выберите статус задачи.")
+            return
+
+        self.db.update_task(
+            task_id,
+            title.strip(),
+            description.strip(),
+            status,
+            priority or "Средний",
+            due_date.strip(),
+            assignee.strip(),
+        )
+        messagebox.showinfo("Успех", "Изменения сохранены.")
+        self._load_all_columns()
+
+    def _on_delete_clicked(self):
+        task_id_str = self.entry_id.get().strip()
+        if not task_id_str:
+            messagebox.showerror(
+                "Ошибка",
+                "Сначала выберите задачу, которую нужно удалить.",
+            )
+            return
+
+        task_id = int(task_id_str)
+
+        if not messagebox.askyesno(
+            "Подтверждение удаления",
+            "Вы уверены, что хотите удалить эту задачу?",
+        ):
+            return
+
+        self.db.delete_task(task_id)
+        messagebox.showinfo("Успех", "Задача удалена.")
+        self._clear_form()
+        self._load_all_columns()
+
+    # ----------------------- Вспомогательные методы ----------------------- #
+
+    def _clear_form(self):
+        self.entry_id.configure(state="normal")
+        self.entry_id.delete(0, tk.END)
+        self.entry_id.configure(state="readonly")
+
+        self.entry_title.delete(0, tk.END)
+        self.text_description.delete("1.0", tk.END)
+
+        self.combo_status.set("")
+        self.combo_priority.set("Средний")
+
+        self.entry_due_date.delete(0, tk.END)
+        self.entry_assignee.delete(0, tk.END)
+
+    def _fill_form_with_task(self, task_row):
+        self.entry_id.configure(state="normal")
+        self.entry_id.delete(0, tk.END)
+        self.entry_id.insert(0, str(task_row["id"]))
+        self.entry_id.configure(state="readonly")
+
+        self.entry_title.delete(0, tk.END)
+        self.entry_title.insert(0, task_row["title"])
+
+        self.text_description.delete("1.0", tk.END)
+        if task_row["description"]:
+            self.text_description.insert("1.0", task_row["description"])
+
+        self.combo_status.set(task_row["status"])
+        self.combo_priority.set(task_row["priority"])
+
+        self.entry_due_date.delete(0, tk.END)
+        if task_row["due_date"]:
+            self.entry_due_date.insert(0, task_row["due_date"])
+
+        self.entry_assignee.delete(0, tk.END)
+        if task_row["assignee"]:
+            self.entry_assignee.insert(0, task_row["assignee"])
+
+    def _read_form(self):
+        title = self.entry_title.get()
+        description = self.text_description.get("1.0", tk.END)
+        status = self.combo_status.get()
+        priority = self.combo_priority.get()
+        due_date = self.entry_due_date.get()
+        assignee = self.entry_assignee.get()
+        return title, description, status, priority, due_date, assignee
+
+
+# ------------------------------- Точка входа ------------------------------- #
+
+def main():
+    db = TaskDatabase(DB_FILE)
+    app = TaskBoardApp(db)
+    app.mainloop()
+    db.close()
+
+
+if __name__ == "__main__":
+    main()
